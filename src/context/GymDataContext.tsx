@@ -32,7 +32,7 @@ import {
   DEFAULT_MEMBERSHIP_PLANS,
   DEFAULT_PT_PLANS,
 } from '../utils/formatters';
-import { isFirebaseConfigured, getFirebaseInstance } from '../services/firebase';
+import { isFirebaseConfigured, getFirebaseInstance, ensureFirebaseAuth } from '../services/firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import {
   syncDocToFirestore,
@@ -240,6 +240,7 @@ export const GymDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const { db } = getFirebaseInstance();
         if (!db) return;
+        await ensureFirebaseAuth();
 
         // Fetch all primary collections in parallel
         const [usersSnap, membersSnap, profSnap, attSnap, txSnap, mPlansSnap, ptPlansSnap, bpSnap] = await Promise.allSettled([
@@ -344,6 +345,9 @@ export const GymDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     initialSyncFromCloud();
 
+    let isCancelled = false;
+    const unsubs: Array<(() => void) | null> = [];
+
     // Live subscription for incoming members across devices
     const handleIncomingMembers = (items: Array<Partial<Member> & { id?: string }>) => {
       if (items && items.length > 0) {
@@ -356,88 +360,86 @@ export const GymDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
 
-    const unsubMembers = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBERSHIPS, handleIncomingMembers);
-    const unsubProfiles = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBER_PROFILES, handleIncomingMembers);
-
-    // Live subscription for users & PINs
-    const unsubUsers = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.USERS, (items: any[]) => {
-      if (items && items.length > 0) {
-        items.forEach((item) => {
-          if (item && item.id) {
-            localDb.upsertUserFromCloud(item);
+    const attachLiveListeners = () => {
+      if (isCancelled) return;
+      unsubs.push(
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBERSHIPS, handleIncomingMembers),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBER_PROFILES, handleIncomingMembers),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.USERS, (items: any[]) => {
+          if (items && items.length > 0) {
+            items.forEach((item) => {
+              if (item && item.id) {
+                localDb.upsertUserFromCloud(item);
+              }
+            });
+            setMembers(localDb.getJoinedMembers());
+            setStaff(localDb.getStaffMembers());
           }
-        });
-        setMembers(localDb.getJoinedMembers());
-        setStaff(localDb.getStaffMembers());
-      }
-    });
-
-    const unsubAttendance = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.ATTENDANCE, (items: AttendanceRecord[]) => {
-      if (items && items.length > 0) {
-        setAttendance((prev) => {
-          const map = new Map(prev.map((r) => [r.id, r]));
-          items.forEach((item) => {
-            const existing = map.get(item.id);
-            if (existing) {
-              map.set(item.id, { ...existing, ...item });
-            } else if (item.userName) {
-              map.set(item.id, item);
-            }
-          });
-          const merged = Array.from(map.values());
-          localStorage.setItem('kf_attendance', JSON.stringify(merged));
-          localStorage.setItem('kf_db_attendance', JSON.stringify(merged));
-          return merged;
-        });
-      }
-    });
-
-    const unsubTx = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.TRANSACTIONS, (items: FinancialTransaction[]) => {
-      if (items && items.length > 0) {
-        setTransactions(items);
-        localStorage.setItem('kf_transactions', JSON.stringify(items));
-        localStorage.setItem('kf_db_transactions', JSON.stringify(items));
-      }
-    });
-
-    const unsubSupplements = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.SUPPLEMENTS, (items: SupplementItem[]) => {
-      if (items && items.length > 0) {
-        setSupplements(items);
-        localStorage.setItem('kf_db_supplements', JSON.stringify(items));
-      }
-    });
-
-    const unsubSales = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.SUPPLEMENT_SALES, (items: SupplementSaleTransaction[]) => {
-      if (items && items.length > 0) {
-        setSupplementSales(items);
-        localStorage.setItem('kf_db_supplement_sales', JSON.stringify(items));
-      }
-    });
-
-    const unsubMPlans = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBERSHIP_PLANS, (items: MembershipPlan[]) => {
-      if (items && items.length > 0) {
-        setMembershipPlans(items);
-        localStorage.setItem('kf_membership_plans', JSON.stringify(items));
-      }
-    });
-
-    const unsubPTPlans = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.PT_PLANS, (items: PTPlan[]) => {
-      if (items && items.length > 0) {
-        setPtPlans(items);
-        localStorage.setItem('kf_pt_plans', JSON.stringify(items));
-      }
-    });
-
-    const unsubBodyPhotos = subscribeToLiveCollection(FIRESTORE_COLLECTIONS.BODY_PHOTOS, (items: BodyPhotoLog[]) => {
-      if (items && items.length > 0) {
-        items.forEach((item) => {
-          if (item && item.id) {
-            localDb.saveBodyPhotoLog(item);
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.ATTENDANCE, (items: AttendanceRecord[]) => {
+          if (items && items.length > 0) {
+            setAttendance((prev) => {
+              const map = new Map(prev.map((r) => [r.id, r]));
+              items.forEach((item) => {
+                const existing = map.get(item.id);
+                if (existing) {
+                  map.set(item.id, { ...existing, ...item });
+                } else if (item.userName) {
+                  map.set(item.id, item);
+                }
+              });
+              const merged = Array.from(map.values());
+              localStorage.setItem('kf_attendance', JSON.stringify(merged));
+              localStorage.setItem('kf_db_attendance', JSON.stringify(merged));
+              return merged;
+            });
           }
-        });
-        setBodyPhotoLogs(localDb.getAllBodyPhotoLogs());
-      }
-    });
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.TRANSACTIONS, (items: FinancialTransaction[]) => {
+          if (items && items.length > 0) {
+            setTransactions(items);
+            localStorage.setItem('kf_transactions', JSON.stringify(items));
+            localStorage.setItem('kf_db_transactions', JSON.stringify(items));
+          }
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.SUPPLEMENTS, (items: SupplementItem[]) => {
+          if (items && items.length > 0) {
+            setSupplements(items);
+            localStorage.setItem('kf_db_supplements', JSON.stringify(items));
+          }
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.SUPPLEMENT_SALES, (items: SupplementSaleTransaction[]) => {
+          if (items && items.length > 0) {
+            setSupplementSales(items);
+            localStorage.setItem('kf_db_supplement_sales', JSON.stringify(items));
+          }
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.MEMBERSHIP_PLANS, (items: MembershipPlan[]) => {
+          if (items && items.length > 0) {
+            setMembershipPlans(items);
+            localStorage.setItem('kf_membership_plans', JSON.stringify(items));
+          }
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.PT_PLANS, (items: PTPlan[]) => {
+          if (items && items.length > 0) {
+            setPtPlans(items);
+            localStorage.setItem('kf_pt_plans', JSON.stringify(items));
+          }
+        }),
+        subscribeToLiveCollection(FIRESTORE_COLLECTIONS.BODY_PHOTOS, (items: BodyPhotoLog[]) => {
+          if (items && items.length > 0) {
+            items.forEach((item) => {
+              if (item && item.id) {
+                localDb.saveBodyPhotoLog(item);
+              }
+            });
+            setBodyPhotoLogs(localDb.getAllBodyPhotoLogs());
+          }
+        })
+      );
+    };
+
+    ensureFirebaseAuth().finally(attachLiveListeners);
 
     // Auto sync heartbeat & screen wakeup listeners for mobile browsers
     const handleWakeup = () => {
@@ -450,19 +452,13 @@ export const GymDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const syncInterval = setInterval(initialSyncFromCloud, 20000);
 
     return () => {
+      isCancelled = true;
       window.removeEventListener('visibilitychange', handleWakeup);
       window.removeEventListener('focus', handleWakeup);
       clearInterval(syncInterval);
-      if (unsubMembers) unsubMembers();
-      if (unsubProfiles) unsubProfiles();
-      if (unsubUsers) unsubUsers();
-      if (unsubAttendance) unsubAttendance();
-      if (unsubTx) unsubTx();
-      if (unsubSupplements) unsubSupplements();
-      if (unsubSales) unsubSales();
-      if (unsubMPlans) unsubMPlans();
-      if (unsubPTPlans) unsubPTPlans();
-      if (unsubBodyPhotos) unsubBodyPhotos();
+      unsubs.forEach((unsub) => {
+        if (unsub) unsub();
+      });
     };
   }, []);
 

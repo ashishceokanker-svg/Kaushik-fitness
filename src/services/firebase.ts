@@ -1,5 +1,6 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, deleteApp, FirebaseApp } from 'firebase/app';
 import { getFirestore, Firestore, collection, getDocs, limit, query } from 'firebase/firestore';
+import { getAuth, signInAnonymously, Auth } from 'firebase/auth';
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -112,11 +113,14 @@ export function parseFirebaseConfigSnippet(input: string): FirebaseConfig | null
 
 let cachedDb: Firestore | null = null;
 let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let authPromise: Promise<boolean> | null = null;
+let authWarningLogged = false;
 
-export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore | null } {
+export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore | null; auth: Auth | null } {
   const config = getFirebaseConfig();
   if (!config) {
-    return { app: null, db: null };
+    return { app: null, db: null, auth: null };
   }
 
   try {
@@ -126,10 +130,64 @@ export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore 
     if (!cachedDb && cachedApp) {
       cachedDb = getFirestore(cachedApp);
     }
-    return { app: cachedApp, db: cachedDb };
+    if (!cachedAuth && cachedApp) {
+      cachedAuth = getAuth(cachedApp);
+    }
+    return { app: cachedApp, db: cachedDb, auth: cachedAuth };
   } catch (err) {
     console.warn('Firebase initialization warning:', err);
-    return { app: null, db: null };
+    return { app: null, db: null, auth: null };
+  }
+}
+
+/**
+ * Silently ensure a Firebase Auth session (Anonymous Auth) is active
+ * so Firestore rules using `request.auth != null` work seamlessly with PIN login.
+ * Gracefully returns false if Anonymous Sign-in is not yet enabled in Firebase Console.
+ */
+export async function ensureFirebaseAuth(targetApp?: FirebaseApp): Promise<boolean> {
+  const app = targetApp || getFirebaseInstance().app;
+  if (!app) return false;
+
+  try {
+    const auth = targetApp ? getAuth(targetApp) : (cachedAuth || getAuth(app));
+    if (auth.currentUser) {
+      return true;
+    }
+
+    if (!targetApp && authPromise) {
+      return authPromise;
+    }
+
+    const signInTask = signInAnonymously(auth)
+      .then(() => true)
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!authWarningLogged) {
+          authWarningLogged = true;
+          console.warn(
+            'Firebase Anonymous Auth is not enabled yet. Enable it in Firebase Console > Authentication > Sign-in method > Anonymous.',
+            msg
+          );
+        }
+        return false;
+      })
+      .finally(() => {
+        if (!targetApp) {
+          authPromise = null;
+        }
+      });
+
+    if (!targetApp) {
+      authPromise = signInTask;
+    }
+    return signInTask;
+  } catch (err) {
+    if (!authWarningLogged) {
+      authWarningLogged = true;
+      console.warn('Firebase Auth initialization warning:', err);
+    }
+    return false;
   }
 }
 
@@ -142,40 +200,57 @@ export function saveFirebaseConfig(config: FirebaseConfig): void {
   // Reset cached instances so new config takes effect
   cachedApp = null;
   cachedDb = null;
+  cachedAuth = null;
+  authPromise = null;
+  authWarningLogged = false;
 }
 
 export function removeFirebaseConfig(): void {
   localStorage.removeItem(STORAGE_KEY);
   cachedApp = null;
   cachedDb = null;
+  cachedAuth = null;
+  authPromise = null;
+  authWarningLogged = false;
 }
 
 /**
  * Test connecting and reading from Firestore
  */
 export async function testFirebaseConnection(configToTest?: FirebaseConfig): Promise<{ success: boolean; message: string }> {
+  let testApp: FirebaseApp | null = null;
   try {
     const cfg = configToTest || getFirebaseConfig();
     if (!cfg || !cfg.apiKey || !cfg.projectId) {
       return { success: false, message: 'Invalid or missing API Key / Project ID' };
     }
 
-    const testApp = initializeApp(cfg, 'test-connection-' + Date.now());
+    testApp = initializeApp(cfg, 'test-connection-' + Date.now());
+    const authReady = await ensureFirebaseAuth(testApp);
     const testDb = getFirestore(testApp);
 
     // Attempt simple query
     const q = query(collection(testDb, 'kf_meta'), limit(1));
     await getDocs(q);
 
-    return { success: true, message: `Successfully connected to Firebase Project "${cfg.projectId}"!` };
+    return {
+      success: true,
+      message: authReady
+        ? `Successfully connected & authenticated with Firebase Project "${cfg.projectId}"!`
+        : `Connected to "${cfg.projectId}" (Tip: Enable Anonymous Sign-in in Firebase Console > Authentication for secure rules).`,
+    };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     if (errorMsg.includes('permission-denied') || errorMsg.includes('Missing or insufficient permissions')) {
       return {
         success: false,
-        message: 'Permission Denied (403): Firebase Console > Firestore Database > Rules में जाकर rules Publish करें।',
+        message: 'Permission Denied (403): Firebase Console > Authentication में Anonymous Sign-in Enable करें और Firestore Rules में `allow read, write: if request.auth != null;` Publish करें।',
       };
     }
     return { success: false, message: errorMsg };
+  } finally {
+    if (testApp) {
+      deleteApp(testApp).catch(() => {});
+    }
   }
 }

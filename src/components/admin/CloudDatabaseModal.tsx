@@ -185,7 +185,7 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if request.auth != null;
     }
   }
 }`;
@@ -560,8 +560,13 @@ service cloud.firestore {
           {/* TAB 4: RULES */}
           {activeTab === 'rules' && (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
-                <strong>Firestore Security Rules:</strong> यदि Firebase Console में <em>"permission-denied"</em> की एरर आए, तो Firebase Console में जाकर <strong>Firestore Database &gt; Rules</strong> टैब में नीचे दिया गया कोड पेस्ट करके <strong>Publish</strong> कर दें:
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed space-y-1">
+                <div>
+                  <strong>स्टेप 1:</strong> पहले Firebase Console में <strong>Authentication &gt; Sign-in method &gt; Anonymous</strong> को <strong>Enable</strong> करके Save करें।
+                </div>
+                <div>
+                  <strong>स्टेप 2:</strong> इसके बाद <strong>Firestore Database &gt; Rules</strong> टैब में नीचे दिया गया सुरक्षित कोड पेस्ट करके <strong>Publish</strong> कर दें (इससे public rules की warning हट जाएगी):
+                </div>
               </div>
 
               <div className="relative">

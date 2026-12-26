@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, UserRole, DbUser } from '../types';
 import { localDb } from '../db/localDatabase';
-import { getFirebaseInstance, isFirebaseConfigured } from '../services/firebase';
+import { getFirebaseInstance, isFirebaseConfigured, ensureFirebaseAuth } from '../services/firebase';
 import { collection, getDocs, setDoc, doc } from 'firebase/firestore';
 import { FIRESTORE_COLLECTIONS } from '../services/firebaseSync';
 
@@ -188,6 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const { db } = getFirebaseInstance();
         if (!db) return;
+        await ensureFirebaseAuth();
         const uSnap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.USERS));
         if (!uSnap.empty) {
           uSnap.forEach((d) => {
@@ -318,6 +319,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const { db } = getFirebaseInstance();
         if (db) {
+          await ensureFirebaseAuth();
           const cleanDigits = cleanId.replace(/[^0-9]/g, '');
 
           // Check kf_users collection

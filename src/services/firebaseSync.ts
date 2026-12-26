@@ -8,7 +8,7 @@ import {
   writeBatch,
   Unsubscribe,
 } from 'firebase/firestore';
-import { getFirebaseInstance, isFirebaseConfigured } from './firebase';
+import { getFirebaseInstance, isFirebaseConfigured, ensureFirebaseAuth } from './firebase';
 import { localDb } from '../db/localDatabase';
 import { getSavedMembershipPlans, getSavedPTPlans } from '../utils/formatters';
 
@@ -45,6 +45,7 @@ export async function syncDocToFirestore(
   if (!db || !isFirebaseConfigured()) return false;
 
   try {
+    await ensureFirebaseAuth();
     const cleanData = JSON.parse(JSON.stringify(data)); // remove undefined
     await setDoc(doc(db, collectionName, String(docId)), cleanData, { merge: true });
     return true;
@@ -65,6 +66,7 @@ export async function deleteDocFromFirestore(
   if (!db || !isFirebaseConfigured()) return false;
 
   try {
+    await ensureFirebaseAuth();
     await deleteDoc(doc(db, collectionName, String(docId)));
     return true;
   } catch (err) {
@@ -116,6 +118,7 @@ export async function pushAllLocalDataToFirestore(
   }
 
   try {
+    await ensureFirebaseAuth();
     let totalSynced = 0;
     const progress = (msg: string, pct: number) => {
       if (onProgress) onProgress(msg, Math.round(pct));
@@ -201,6 +204,7 @@ export async function pullAllFirestoreDataToLocal(
   }
 
   try {
+    await ensureFirebaseAuth();
     let totalPulled = 0;
     const progress = (msg: string, pct: number) => {
       if (onProgress) onProgress(msg, Math.round(pct));
