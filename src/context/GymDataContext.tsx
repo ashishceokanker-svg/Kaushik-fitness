@@ -441,21 +441,20 @@ export const GymDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     ensureFirebaseAuth().finally(attachLiveListeners);
 
-    // Auto sync heartbeat & screen wakeup listeners for mobile browsers
+    // Throttled wakeup refresh (real-time onSnapshot listeners already push live updates)
+    let lastWakeupSync = Date.now();
+    const WAKEUP_COOLDOWN_MS = 5 * 60 * 1000;
     const handleWakeup = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastWakeupSync > WAKEUP_COOLDOWN_MS) {
+        lastWakeupSync = Date.now();
         initialSyncFromCloud();
       }
     };
     window.addEventListener('visibilitychange', handleWakeup);
-    window.addEventListener('focus', handleWakeup);
-    const syncInterval = setInterval(initialSyncFromCloud, 20000);
 
     return () => {
       isCancelled = true;
       window.removeEventListener('visibilitychange', handleWakeup);
-      window.removeEventListener('focus', handleWakeup);
-      clearInterval(syncInterval);
       unsubs.forEach((unsub) => {
         if (unsub) unsub();
       });
