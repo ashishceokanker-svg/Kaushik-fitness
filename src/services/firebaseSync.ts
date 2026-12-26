@@ -30,6 +30,7 @@ export const FIRESTORE_COLLECTIONS = {
   MEMBERSHIP_PLANS: 'kf_membership_plans',
   PT_PLANS: 'kf_pt_plans',
   BODY_PHOTOS: 'kf_body_photos',
+  STAFF_PROFILES: 'kf_staff_profiles',
 } as const;
 
 /**
@@ -120,9 +121,9 @@ export async function pushAllLocalDataToFirestore(
       if (onProgress) onProgress(msg, Math.round(pct));
     };
 
-    const rawAtt = localStorage.getItem('kf_attendance');
+    const rawAtt = localStorage.getItem('kf_attendance') || localStorage.getItem('kf_db_attendance');
     const attList = rawAtt ? JSON.parse(rawAtt) : [];
-    const rawTx = localStorage.getItem('kf_transactions');
+    const rawTx = localStorage.getItem('kf_transactions') || localStorage.getItem('kf_db_transactions');
     const txList = rawTx ? JSON.parse(rawTx) : [];
     const profiles = localDb.getMemberProfiles();
     const bodyLogs = profiles.flatMap((p) => localDb.getBodyIndexLogs(p.id));
@@ -133,6 +134,7 @@ export async function pushAllLocalDataToFirestore(
       label: string;
     }> = [
       { colName: FIRESTORE_COLLECTIONS.USERS, localData: localDb.getUsers(), label: 'Users & Staff' },
+      { colName: FIRESTORE_COLLECTIONS.STAFF_PROFILES, localData: localDb.getStaffMembers(), label: 'Staff Profiles' },
       { colName: FIRESTORE_COLLECTIONS.MEMBER_PROFILES, localData: profiles, label: 'Member Profiles' },
       { colName: FIRESTORE_COLLECTIONS.MEMBERSHIPS, localData: localDb.getMemberships(), label: 'Memberships' },
       { colName: FIRESTORE_COLLECTIONS.FITNESS_PLANS, localData: localDb.getFitnessPlans(), label: 'Fitness Plans' },
@@ -141,6 +143,7 @@ export async function pushAllLocalDataToFirestore(
       { colName: FIRESTORE_COLLECTIONS.CUSTOM_DIETS, localData: localDb.getCustomDietPlans(), label: 'Diets' },
       { colName: FIRESTORE_COLLECTIONS.CUSTOM_WORKOUTS, localData: localDb.getCustomWorkoutPlans(), label: 'Workouts' },
       { colName: FIRESTORE_COLLECTIONS.BODY_INDEX_LOGS, localData: bodyLogs, label: 'Body Metrics' },
+      { colName: FIRESTORE_COLLECTIONS.BODY_PHOTOS, localData: localDb.getAllBodyPhotoLogs(), label: 'Body Photos' },
       { colName: FIRESTORE_COLLECTIONS.ENQUIRIES, localData: localDb.getEnquiries(), label: 'Enquiries' },
       { colName: FIRESTORE_COLLECTIONS.SUPPLEMENTS, localData: localDb.getSupplements(), label: 'Supplements' },
       { colName: FIRESTORE_COLLECTIONS.SUPPLEMENT_SALES, localData: localDb.getSupplementSales(), label: 'POS Sales' },
@@ -203,16 +206,18 @@ export async function pullAllFirestoreDataToLocal(
       if (onProgress) onProgress(msg, Math.round(pct));
     };
 
-    const collectionsToPull: Array<{ colName: string; storageKey: string; label: string }> = [
+    const collectionsToPull: Array<{ colName: string; storageKey: string; extraStorageKey?: string; label: string }> = [
       { colName: FIRESTORE_COLLECTIONS.USERS, storageKey: 'kf_db_users', label: 'Users' },
+      { colName: FIRESTORE_COLLECTIONS.STAFF_PROFILES, storageKey: 'kf_db_staff_profiles', label: 'Staff Profiles' },
       { colName: FIRESTORE_COLLECTIONS.MEMBER_PROFILES, storageKey: 'kf_db_member_profiles', label: 'Profiles' },
       { colName: FIRESTORE_COLLECTIONS.MEMBERSHIPS, storageKey: 'kf_db_memberships', label: 'Memberships' },
       { colName: FIRESTORE_COLLECTIONS.FITNESS_PLANS, storageKey: 'kf_db_fitness_plans', label: 'Plans' },
-      { colName: FIRESTORE_COLLECTIONS.ATTENDANCE, storageKey: 'kf_db_attendance', label: 'Attendance' },
-      { colName: FIRESTORE_COLLECTIONS.TRANSACTIONS, storageKey: 'kf_db_transactions', label: 'Transactions' },
+      { colName: FIRESTORE_COLLECTIONS.ATTENDANCE, storageKey: 'kf_db_attendance', extraStorageKey: 'kf_attendance', label: 'Attendance' },
+      { colName: FIRESTORE_COLLECTIONS.TRANSACTIONS, storageKey: 'kf_db_transactions', extraStorageKey: 'kf_transactions', label: 'Transactions' },
       { colName: FIRESTORE_COLLECTIONS.CUSTOM_DIETS, storageKey: 'kf_db_custom_diets', label: 'Diets' },
       { colName: FIRESTORE_COLLECTIONS.CUSTOM_WORKOUTS, storageKey: 'kf_db_custom_workouts', label: 'Workouts' },
       { colName: FIRESTORE_COLLECTIONS.BODY_INDEX_LOGS, storageKey: 'kf_db_body_index_logs', label: 'Body Metrics' },
+      { colName: FIRESTORE_COLLECTIONS.BODY_PHOTOS, storageKey: 'kf_db_body_photos', label: 'Body Photos' },
       { colName: FIRESTORE_COLLECTIONS.ENQUIRIES, storageKey: 'kf_db_enquiries', label: 'Enquiries' },
       { colName: FIRESTORE_COLLECTIONS.SUPPLEMENTS, storageKey: 'kf_db_supplements', label: 'Supplements' },
       { colName: FIRESTORE_COLLECTIONS.SUPPLEMENT_SALES, storageKey: 'kf_db_supplement_sales', label: 'Sales' },
@@ -235,7 +240,11 @@ export async function pullAllFirestoreDataToLocal(
         snapshot.forEach((d) => {
           items.push({ id: d.id, ...d.data() });
         });
-        localStorage.setItem(target.storageKey, JSON.stringify(items));
+        const serialized = JSON.stringify(items);
+        localStorage.setItem(target.storageKey, serialized);
+        if (target.extraStorageKey) {
+          localStorage.setItem(target.extraStorageKey, serialized);
+        }
         totalPulled += items.length;
       }
     }

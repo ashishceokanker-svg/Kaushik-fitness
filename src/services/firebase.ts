@@ -170,10 +170,10 @@ export async function testFirebaseConnection(configToTest?: FirebaseConfig): Pro
     return { success: true, message: `Successfully connected to Firebase Project "${cfg.projectId}"!` };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    if (errorMsg.includes('permission-denied')) {
+    if (errorMsg.includes('permission-denied') || errorMsg.includes('Missing or insufficient permissions')) {
       return {
-        success: true,
-        message: 'Connected to Firebase project! (Note: Configure Firestore rules in Firebase console to allow read/write).',
+        success: false,
+        message: 'Permission Denied (403): Firebase Console > Firestore Database > Rules में जाकर rules Publish करें।',
       };
     }
     return { success: false, message: errorMsg };
